@@ -1,0 +1,8 @@
+/*
+!/.gitignore
+!/scripts/
+/scripts/**/.env
+/scripts/**/.env.*
+/scripts/**/*.pem
+/scripts/**/*.key
+/scripts/**/__pycache__/
