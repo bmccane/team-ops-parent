@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""
+Lightweight YouTrack REST CLI wrapper for OpenClaw engineering agents.
+Reads per-agent permanent tokens from ~/.config/openclaw/<agent>-youtrack-token.
+"""
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+CONFIG_DIR = Path.home() / ".config" / "openclaw"
+DEFAULT_URL = os.environ.get("YOUTRACK_URL", "http://localhost:8080").rstrip("/")
+VALID_AGENTS = ("eng-pm", "eng-dev", "eng-reviewer")
+
+
+def load_token(agent: str) -> str:
+    token_path = CONFIG_DIR / f"{agent}-youtrack-token"
+    if not token_path.is_file():
+        sys.exit(f"Error: Token file not found: {token_path}")
+    token = token_path.read_text(encoding="utf-8").strip()
+    if not token:
+        sys.exit(f"Error: Token file is empty: {token_path}")
+    return token
+
+
+def api_request(
+    base_url: str,
+    token: str,
+    method: str,
+    path: str,
+    params: dict | None = None,
+    payload: dict | None = None,
+) -> dict | list | None:
+    url = f"{base_url}/api/{path.lstrip('/')}"
+    if params:
+        url = f"{url}?{urllib.parse.urlencode(params)}"
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+    }
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body else None
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        sys.exit(f"YouTrack API error ({exc.code} {exc.reason}): {err_body}")
+    except urllib.error.URLError as exc:
+        sys.exit(f"Connection error to {base_url}: {exc.reason}")
+
+
+def cmd_list(args, base_url: str, token: str) -> None:
+    query = args.query
+    if args.project:
+        query = f"project: {{{args.project}}} {query}".strip()
+    fields = (
+        "idReadable,summary,created,updated,"
+        "customFields(name,value(name,login))"
+    )
+    issues = api_request(
+        base_url,
+        token,
+        "GET",
+        "issues",
+        params={"query": query, "fields": fields, "$top": str(args.limit)},
+    )
+    print(json.dumps(issues, indent=2))
+
+
+def cmd_get(args, base_url: str, token: str) -> None:
+    fields = (
+        "idReadable,summary,description,created,updated,"
+        "customFields(name,value(name,login)),"
+        "comments(id,text,created,author(login,name))"
+    )
+    issue = api_request(
+        base_url,
+        token,
+        "GET",
+        f"issues/{args.issue}",
+        params={"fields": fields},
+    )
+    print(json.dumps(issue, indent=2))
+
+
+def cmd_create(args, base_url: str, token: str) -> None:
+    custom_fields = []
+    if args.state:
+        custom_fields.append(
+            {
+                "$type": "StateIssueCustomField",
+                "name": "Stage",
+                "value": {"name": args.state},
+            }
+        )
+    if args.assignee:
+        custom_fields.append(
+            {
+                "$type": "SingleUserIssueCustomField",
+                "name": "Assignee",
+                "value": {"login": args.assignee},
+            }
+        )
+
+    payload: dict = {
+        "project": {"shortName": args.project},
+        "summary": args.summary,
+        "description": args.description,
+    }
+    if custom_fields:
+        payload["customFields"] = custom_fields
+
+    result = api_request(
+        base_url,
+        token,
+        "POST",
+        "issues",
+        params={"fields": "idReadable,summary"},
+        payload=payload,
+    )
+    print(json.dumps(result, indent=2))
+
+
+def cmd_comment(args, base_url: str, token: str) -> None:
+    result = api_request(
+        base_url,
+        token,
+        "POST",
+        f"issues/{args.issue}/comments",
+        params={"fields": "id,text,author(login)"},
+        payload={"text": args.text},
+    )
+    print(json.dumps(result, indent=2))
+
+
+def cmd_state(args, base_url: str, token: str) -> None:
+    payload = {
+        "customFields": [
+            {
+                "$type": "StateIssueCustomField",
+                "name": "Stage",
+                "value": {"name": args.state},
+            }
+        ]
+    }
+    result = api_request(
+        base_url,
+        token,
+        "POST",
+        f"issues/{args.issue}",
+        params={"fields": "idReadable,customFields(name,value(name))"},
+        payload=payload,
+    )
+    print(json.dumps(result, indent=2))
+
+
+def cmd_assign(args, base_url: str, token: str) -> None:
+    payload = {
+        "customFields": [
+            {
+                "$type": "SingleUserIssueCustomField",
+                "name": "Assignee",
+                "value": {"login": args.user},
+            }
+        ]
+    }
+    result = api_request(
+        base_url,
+        token,
+        "POST",
+        f"issues/{args.issue}",
+        params={"fields": "idReadable,customFields(name,value(login,name))"},
+        payload=payload,
+    )
+    print(json.dumps(result, indent=2))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="YouTrack CLI for OpenClaw agents")
+    parser.add_argument(
+        "--agent",
+        required=True,
+        choices=VALID_AGENTS,
+        help="Agent identity (reads ~/.config/openclaw/<agent>-youtrack-token)",
+    )
+    parser.add_argument(
+        "--url",
+        default=DEFAULT_URL,
+        help=f"YouTrack base URL (default: {DEFAULT_URL} or $YOUTRACK_URL)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", help="List issues matching a query")
+    p_list.add_argument("--project", help="Project shortName (e.g. CLAW)")
+    p_list.add_argument("--query", default="", help="YouTrack search query (e.g. 'for: me state: Open')")
+    p_list.add_argument("--limit", type=int, default=20)
+    p_list.set_defaults(func=cmd_list)
+
+    p_get = sub.add_parser("get", help="Get full issue details and comments")
+    p_get.add_argument("issue", help="Readable issue ID (e.g. CLAW-12)")
+    p_get.set_defaults(func=cmd_get)
+
+    p_create = sub.add_parser("create", help="Create a new issue")
+    p_create.add_argument("--project", required=True, help="Project shortName (e.g. CLAW)")
+    p_create.add_argument("--summary", required=True, help="Issue title")
+    p_create.add_argument("--description", default="", help="Issue body (include Repo/Branch/Scope)")
+    p_create.add_argument("--state", default="Open", help="Initial state (default: Open)")
+    p_create.add_argument("--assignee", help="Assignee login (e.g. eng-dev)")
+    p_create.set_defaults(func=cmd_create)
+
+    p_comment = sub.add_parser("comment", help="Add a comment to an issue")
+    p_comment.add_argument("issue", help="Readable issue ID")
+    p_comment.add_argument("text", help="Comment text")
+    p_comment.set_defaults(func=cmd_comment)
+
+    p_state = sub.add_parser("state", help="Change an issue's Stage field")
+    p_state.add_argument("issue", help="Readable issue ID")
+    p_state.add_argument("state", help="Target state (e.g. 'In Progress', 'In Review', 'Verified')")
+    p_state.set_defaults(func=cmd_state)
+
+    p_assign = sub.add_parser("assign", help="Assign an issue to a YouTrack login")
+    p_assign.add_argument("issue", help="Readable issue ID")
+    p_assign.add_argument("user", help="Target login (e.g. eng-dev, eng-reviewer)")
+    p_assign.set_defaults(func=cmd_assign)
+
+    args = parser.parse_args()
+    token = load_token(args.agent)
+    args.func(args, args.url.rstrip("/"), token)
+
+
+if __name__ == "__main__":
+    main()
+
