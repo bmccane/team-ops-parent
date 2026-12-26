@@ -95,6 +95,39 @@ def cmd_get(args, base_url: str, token: str) -> None:
     print(json.dumps(issue, indent=2))
 
 
+def cmd_relationships(args, base_url: str, token: str) -> None:
+    """Read both directions of the Subtask link, paging through issues."""
+    issue = urllib.parse.quote(args.issue, safe="")
+    links = api_request(base_url, token, "GET", f"issues/{issue}/links",
+                        params={"fields": "id,direction,linkType(name)"})
+    result = {"parent": [], "subtasks": []}
+    for link in links:
+        if link.get("linkType", {}).get("name") != "Subtask":
+            continue
+        direction = link.get("direction")
+        key = {"INWARD": "parent", "OUTWARD": "subtasks"}.get(direction)
+        if key is None:
+            continue
+        link_id = urllib.parse.quote(link["id"], safe="")
+        offset = 0
+        while True:
+            page = api_request(base_url, token, "GET",
+                f"issues/{issue}/links/{link_id}/issues",
+                params={"fields": "idReadable,summary,customFields(name,value(name,login))",
+                        "$top": "100", "$skip": str(offset)})
+            for related in page:
+                fields = {field["name"]: field.get("value")
+                          for field in related.get("customFields", [])}
+                result[key].append({"idReadable": related.get("idReadable"),
+                    "summary": related.get("summary"),
+                    "state": fields.get("Stage", fields.get("State")),
+                    "assignee": fields.get("Assignee")})
+            if len(page) < 100:
+                break
+            offset += len(page)
+    print(json.dumps(result, indent=2))
+
+
 def cmd_create(args, base_url: str, token: str) -> None:
     custom_fields = []
     if args.state:
@@ -211,6 +244,10 @@ def main() -> None:
     p_get = sub.add_parser("get", help="Get full issue details and comments")
     p_get.add_argument("issue", help="Readable issue ID (e.g. CLAW-12)")
     p_get.set_defaults(func=cmd_get)
+
+    p_relationships = sub.add_parser("relationships", help="View parent and subtask issues")
+    p_relationships.add_argument("issue", help="Readable issue ID")
+    p_relationships.set_defaults(func=cmd_relationships)
 
     p_create = sub.add_parser("create", help="Create a new issue")
     p_create.add_argument("--project", required=True, help="Project shortName (e.g. CLAW)")
