@@ -7,6 +7,7 @@ Reads per-agent permanent tokens from ~/.config/openclaw/<agent>-youtrack-token.
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -130,7 +131,42 @@ def cmd_relationships(args, base_url: str, token: str) -> None:
     print(json.dumps(result, indent=2))
 
 
+def issue_id(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*-[1-9][0-9]*", value):
+        raise argparse.ArgumentTypeError("expected a readable issue ID, e.g. OPE-123")
+    return value
+
+
+def parent_link(base_url: str, token: str, parent: str) -> str:
+    links = api_request(base_url, token, "GET", f"issues/{parent}/links",
+                        params={"fields": "id,direction,linkType(name,sourceToTarget)"})
+    matches = [link["id"] for link in links
+               if link.get("direction") == "OUTWARD"
+               and link.get("linkType", {}).get("name") == "Subtask"
+               and link.get("linkType", {}).get("sourceToTarget") == "parent for"]
+    if len(matches) != 1:
+        sys.exit("Cannot identify the parent's outward Subtask link; no changes made")
+    return matches[0]
+
+
+def add_child(base_url: str, token: str, parent: str, link: str, child: str) -> None:
+    api_request(base_url, token, "POST",
+                f"issues/{parent}/links/{urllib.parse.quote(link, safe='')}/issues",
+                payload={"id": child})
+
+
+def cmd_link_subtask(args, base_url: str, token: str) -> None:
+    if args.parent.upper() == args.child.upper():
+        sys.exit("Parent and child must be different issues")
+    link = parent_link(base_url, token, args.parent)
+    child = api_request(base_url, token, "GET", f"issues/{args.child}",
+                        params={"fields": "id,idReadable"})
+    add_child(base_url, token, args.parent, link, child["id"])
+    print(json.dumps({"parent": args.parent, "child": child["idReadable"]}, indent=2))
+
+
 def cmd_create(args, base_url: str, token: str) -> None:
+    link = parent_link(base_url, token, args.parent) if args.parent else None
     custom_fields = []
     if args.state:
         custom_fields.append(
@@ -162,9 +198,16 @@ def cmd_create(args, base_url: str, token: str) -> None:
         token,
         "POST",
         "issues",
-        params={"fields": "idReadable,summary"},
+        params={"fields": "id,idReadable,summary" if args.parent else "idReadable,summary"},
         payload=payload,
     )
+    if args.parent:
+        try:
+            add_child(base_url, token, args.parent, link, result["id"])
+        except (SystemExit, Exception) as exc:
+            sys.exit(f"Issue {result.get('idReadable', 'unknown')} was created, but linking "
+                     f"to {args.parent} failed or its outcome is unknown: {exc}. "
+                     "Inspect the issue and relationship before retrying; do not recreate it.")
     print(json.dumps(result, indent=2))
 
 
@@ -258,7 +301,13 @@ def main() -> None:
     p_create.add_argument("--description", default="", help="Issue body (include Repo/Branch/Scope)")
     p_create.add_argument("--state", default="Open", help="Initial state (default: Open)")
     p_create.add_argument("--assignee", help="Assignee login (e.g. eng-dev)")
+    p_create.add_argument("--parent", type=issue_id, help="Create as subtask of this issue")
     p_create.set_defaults(func=cmd_create)
+
+    p_link = sub.add_parser("link-subtask", help="Link an existing child to a parent")
+    p_link.add_argument("--parent", required=True, type=issue_id, help="Readable parent issue ID")
+    p_link.add_argument("--child", required=True, type=issue_id, help="Readable child issue ID")
+    p_link.set_defaults(func=cmd_link_subtask)
 
     p_comment = sub.add_parser("comment", help="Add a comment to an issue")
     p_comment.add_argument("issue", help="Readable issue ID")
