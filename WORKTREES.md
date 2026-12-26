@@ -1,4 +1,12 @@
-# TeamOps script checkout isolation
+# Worktree isolation for any Git repository
+
+For repository work, each agent uses its own worktree for the ticket's declared repository and branch (review uses a detached worktree at the audited commit). This applies to planning that inspects repository files, implementation and review; YouTrack-only or process-only work without repository access needs no worktree. Worktrees isolate checkouts, not host access or confidentiality.
+
+Discover with `git -C <repo> worktree list`, inspect ownership and status, and reuse an appropriate owned clean worktree if safe. Otherwise create a separately located worktree using the existing checkout and the ticket's actual base/commit, e.g. `git -C <repo> worktree add -b <branch> <agent-owned-path> <base>`; select an unoccupied path and branch, avoid changing shared checkouts, and coordinate with any current owner. Reviewers use `git -C <repo> worktree add --detach <review-path> <commit>`. Do not assume repository names, base branch, remote, or deployment process; follow the target repository's instructions. Use separate task paths/branches for concurrent changes; Git refuses simultaneous checkout of one branch without force, which must not be used to bypass ownership.
+
+After a turn-scoped read-only inspection, a clean unused worktree may be removed after checking status, ownership and active use. Preserve unique files and uncommitted work under Trash-First, and coordinate before removal; never force-remove a dirty or in-use tree. Keep worktrees required for handoff or ongoing work. `git worktree remove` does not delete the branch: branch deletion is a separate authorized decision. For rollback, stop using the workflow and remove only safely preserved, unused worktrees; do not reset shared checkouts or remove branch references.
+
+## TeamOps script example
 
 Git worktrees provide independent checked-out files, **not confidentiality or filesystem access control**. Agents share a host user and can read one another's worktrees. Agent commands must explicitly use the relevant worktree's `scripts/yt` when testing; `yt` on PATH remains the deployed copy. Existing cron, deployment, `.local/bin` and the primary `team-ops/scripts` checkout are not modified by this procedure.
 
