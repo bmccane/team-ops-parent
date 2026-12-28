@@ -2,3 +2,4 @@ dev/
 pm/
 reviewer/
 .trash/
+**/__pycache__/
