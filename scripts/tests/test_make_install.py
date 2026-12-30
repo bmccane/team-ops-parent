@@ -9,8 +9,21 @@ import unittest
 
 MAKEFILE = Path(__file__).resolve().parents[2] / 'Makefile'
 
+
+def fixture_runner():
+    runner = os.environ.get('OPE15_TEST_RUNNER', '')
+    if runner not in ('eng-dev', 'eng-reviewer', 'eng-pm', 'human'):
+        raise RuntimeError('Set OPE15_TEST_RUNNER to your actual role: eng-dev, eng-reviewer, eng-pm, or human')
+    return runner
+
+
+def manifest_entry(path, when, runner):
+    return f'{path} | {when.isoformat()} | {runner} | OPE-15 isolated test fixtures\n'
+
+
 class InstallTest(unittest.TestCase):
     def setUp(self):
+        self.runner = fixture_runner()
         self.root = Path(tempfile.mkdtemp(prefix='ope15-install-'))
         self.preserved = self.root / 'preserved'
         self.preserved.mkdir()
@@ -39,7 +52,7 @@ class InstallTest(unittest.TestCase):
         target = day / self.root.name
         shutil.move(str(self.root), str(target))
         with (trash / 'manifest.log').open('a') as manifest:
-            manifest.write(f'{self.root} | {now.isoformat()} | eng-dev | OPE-15 isolated test fixtures\n')
+            manifest.write(manifest_entry(self.root, now, self.runner))
     def keep(self, path, move=False):
         self.counter += 1
         dest = self.preserved / str(self.counter)
@@ -96,5 +109,17 @@ class InstallTest(unittest.TestCase):
     def test_destination_directory_error(self):
         (self.home/'.local').write_text('not a directory')
         p=self.run_make(); self.assertNotEqual(p.returncode,0); self.assertEqual((self.home/'.local').read_text(),'not a directory')
+
+
+class RunnerAttributionTest(unittest.TestCase):
+    def test_reviewer_attribution_format(self):
+        when = datetime.fromisoformat('2026-12-29T12:00:00-06:00')
+        self.assertIn(' | eng-reviewer | ', manifest_entry('/fixture', when, 'eng-reviewer'))
+
+    def test_missing_or_invalid_runner_fails_before_fixtures(self):
+        from unittest.mock import patch
+        for value in ('', 'unknown', 'eng-reviewer\neng-dev'):
+            with self.subTest(value=value), patch.dict(os.environ, {'OPE15_TEST_RUNNER': value}):
+                with self.assertRaisesRegex(RuntimeError, 'actual role'): fixture_runner()
 
 if __name__=='__main__': unittest.main()
