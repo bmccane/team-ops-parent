@@ -16,7 +16,7 @@ case "$AGENT" in
     ;;
   eng-reviewer)
     QUERY='for: me #Unresolved Stage: {Ready for Review}, {In Review}'
-    MSG="Check your YouTrack queue with yt --agent eng-reviewer list --query 'for: me #Unresolved Stage: {Ready for Review}, {In Review}'. Pick the oldest ticket, read it with yt --agent eng-reviewer get <ISSUE-ID>, move it to In Review if needed, check out the branch in your /home/pi/projects/<repo>-review Git worktree, run your review and tests per AGENTS.md, post findings, and either send it back to In Progress (eng-dev + sessions_send, unless 2 failed rounds -> Blocked), or move it to Ready for Deploy (no sessions_send)."
+    MSG="Check your YouTrack queue with yt --agent eng-reviewer list --query 'for: me #Unresolved Stage: {Ready for Review}, {In Review}'. Pick the oldest ticket, read it with yt --agent eng-reviewer get <ISSUE-ID>, move it to In Review if needed, review the exact commit in your separate Git worktree, run your review and tests per AGENTS.md, post findings, and either send it back to In Progress (eng-dev + sessions_send, unless 2 failed rounds -> Blocked), or move it to Ready for UAT and assign bmccane (no sessions_send). Only Brian moves it to Ready for Deploy after UAT and questions are resolved."
     ;;
   *)
     echo "Usage: yt-poll <eng-pm|eng-dev|eng-reviewer>" >&2
