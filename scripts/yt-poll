@@ -41,4 +41,4 @@ if [[ "$(echo "$QUEUE" | tr -d '[:space:]')" == "[]" ]]; then
 fi
 
 echo "$(date -Is) [$AGENT] WORK FOUND — invoking OpenClaw"
-exec openclaw agent --agent "$AGENT" --message "$MSG"
+exec ${HOME}/.npm-global/bin/openclaw agent --agent "$AGENT" --message "$MSG"
